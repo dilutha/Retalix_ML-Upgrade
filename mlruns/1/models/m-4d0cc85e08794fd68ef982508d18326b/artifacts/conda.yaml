@@ -1,0 +1,9 @@
+channels:
+- conda-forge
+dependencies:
+- python=3.10.15
+- pip<=23.0.1
+- pip:
+  - mlflow==3.5.1
+  - cloudpickle==3.1.2
+name: mlflow-env

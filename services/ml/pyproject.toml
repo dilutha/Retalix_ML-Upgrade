@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "retalix-ml"
+version = "0.1.0"
+description = "Retalix Intelligence ML inference and MLOps layer around the product_discontinuation package"
+requires-python = ">=3.10"
+dependencies = ["product-discontinuation"]
+
+[project.optional-dependencies]
+mlops = ["mlflow==3.5.1", "boto3==1.38.5"]
+
+[tool.setuptools.packages.find]
+include = ["retalix_ml*"]

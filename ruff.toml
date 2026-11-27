@@ -1,0 +1,25 @@
+# Lint configuration for the platform services. The original validated package (src/) and the Streamlit
+# prototype are intentionally not reformatted.
+line-length = 120
+target-version = "py310"
+extend-exclude = ["src", "deployment", "notebooks", "web", ".conda", ".venv"]
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
+ignore = [
+  "S101",    # assert is used in tests
+  "S608",    # SQL is built from fixed identifiers only; values are always bound parameters
+  "B008",    # FastAPI dependency defaults
+  "RUF012",
+  "UP007", "UP045",
+  "E501",    # long SQL / message strings; no auto-formatter is enforced
+  "SIM117", "RUF005", "UP038",  # stylistic
+  "S108",    # model cache dir inside the container is intentional and configurable
+  "S603", "S607",  # fixed `git rev-parse HEAD` call, no user input
+]
+
+[lint.per-file-ignores]
+"services/*/tests/*" = ["S105", "S106", "S311", "E731"]
+
+[lint.isort]
+known-first-party = ["product_discontinuation", "retalix_ml", "retalix_api"]

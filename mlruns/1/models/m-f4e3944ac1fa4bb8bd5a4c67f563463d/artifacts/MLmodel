@@ -1,0 +1,19 @@
+artifact_path: /Users/diluthaweerasigha/Msc /Product-Discontinuation-ML/mlruns/1/models/m-f4e3944ac1fa4bb8bd5a4c67f563463d/artifacts
+flavors:
+  python_function:
+    cloudpickle_version: 3.1.2
+    code: null
+    env:
+      conda: conda.yaml
+      virtualenv: python_env.yaml
+    loader_module: mlflow.pyfunc.model
+    python_model: python_model.pkl
+    python_version: 3.10.15
+    streamable: false
+mlflow_version: 3.5.1
+model_id: m-f4e3944ac1fa4bb8bd5a4c67f563463d
+model_size_bytes: 1646
+model_uuid: m-f4e3944ac1fa4bb8bd5a4c67f563463d
+prompts: null
+run_id: 12aefd1dcef24a0cbb7181141ecdcf4e
+utc_time_created: '2026-11-27 20:22:59.499637'

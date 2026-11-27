@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "retalix-api"
+version = "0.1.0"
+description = "Retalix Intelligence REST API (FastAPI) and backend jobs"
+requires-python = ">=3.10"
+dependencies = ["retalix-ml"]
+
+[tool.setuptools.packages.find]
+include = ["retalix_api*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "db: tests that need a PostgreSQL database (TEST_DATABASE_URL)",
+  "model: tests that load the real model artefacts",
+]

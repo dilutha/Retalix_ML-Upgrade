@@ -1,0 +1,7 @@
+{
+  "decision": "rejected",
+  "passed": false,
+  "failed": [
+    "cv_pr_auc_non_inferior"
+  ]
+}
