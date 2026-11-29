@@ -1,0 +1,6 @@
+# Copy to staging.backend.hcl and use: terraform init -backend-config=envs/staging.backend.hcl
+bucket       = "<state-bucket-name>"
+key          = "retalix/staging/terraform.tfstate"
+region       = "eu-west-2"
+use_lockfile = true
+encrypt      = true

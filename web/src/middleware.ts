@@ -1,6 +1,8 @@
 import { createServerClient } from "@supabase/ssr";
 import { type NextRequest, NextResponse } from "next/server";
 
+import { authCookieName, serverSupabaseUrl } from "@/lib/supabase/config";
+
 const PUBLIC_PATHS = ["/login", "/auth"];
 
 /**
@@ -11,9 +13,10 @@ const PUBLIC_PATHS = ["/login", "/auth"];
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({ request });
   const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    serverSupabaseUrl(),
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      cookieOptions: { name: authCookieName() },
       cookies: {
         getAll: () => request.cookies.getAll(),
         setAll: (toSet) => {

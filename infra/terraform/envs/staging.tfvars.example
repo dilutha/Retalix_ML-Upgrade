@@ -1,0 +1,8 @@
+# Copy to staging.tfvars (gitignored) and fill in. No secrets belong in this file.
+environment       = "staging"
+aws_region        = "eu-west-2"
+github_repository = "<owner>/<repo>"
+supabase_url        = "https://<staging-project-ref>.supabase.co"
+supabase_jwt_issuer = "https://<staging-project-ref>.supabase.co/auth/v1"
+# acm_certificate_arn = "arn:aws:acm:eu-west-2:<account>:certificate/<id>"
+# alarm_email         = "ops@example.com"

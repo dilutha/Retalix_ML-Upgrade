@@ -1,0 +1,149 @@
+# Continuous integration: every pull request and every push to main.
+# Nothing here needs cloud credentials; deployment lives in deploy.yml.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:   # reused by deploy.yml as its quality gate
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.10"
+  NODE_VERSION: "22"
+
+jobs:
+  python-quality:
+    name: Python lint + types
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}", cache: pip, cache-dependency-path: services/api/requirements*.txt }
+      - name: Install
+        run: |
+          pip install -r services/api/requirements-dev.txt
+          pip install --no-deps -e . -e services/ml -e services/api
+      - run: ruff check .
+      - run: mypy services/ml/retalix_ml services/api/retalix_api
+      - name: Dependency audit (Python)
+        run: pip-audit -r services/api/requirements.txt --progress-spinner off
+
+  ml-validation:
+    name: ML pipeline + parity + gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}", cache: pip, cache-dependency-path: services/api/requirements*.txt }
+      - name: Install
+        run: |
+          pip install -r services/api/requirements-dev.txt
+          pip install --no-deps -e . -e services/ml -e services/api
+      # Original validated package: features, leakage, calibration, SHAP additivity, explainer agreement.
+      # Tests that need the (non-committed) raw CSVs are excluded with the existing full_data marker.
+      - name: Original model tests
+        run: pytest tests -m "not full_data" -q
+      # Platform ML layer: probability parity with predict_weekly (1e-9), promotion gates, monitoring policy,
+      # chronological leakage assertions and the MLflow registry workflow (against a throwaway sqlite store).
+      - name: Platform ML tests
+        run: pytest services/ml/tests -q
+
+  api-integration:
+    name: API integration (PostgreSQL + RLS)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16.6
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: retalix
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      # The suite creates `<db>_pytest`, applies supabase/tests/auth_shim.sql and every migration, ingests a
+      # real product sample, registers + batch-scores the real model, then exercises the API with signed JWTs.
+      TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/retalix
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}", cache: pip, cache-dependency-path: services/api/requirements*.txt }
+      - name: Install
+        run: |
+          pip install -r services/api/requirements-dev.txt
+          pip install --no-deps -e . -e services/ml -e services/api
+      - name: API tests
+        working-directory: services/api
+        run: pytest -q
+
+  web:
+    name: Web lint, types, unit tests, build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    env:
+      # Public placeholder values for the build only (no secrets; the real values are per-environment build args).
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-anon-key-not-a-secret
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: npm ci --no-fund
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Dependency audit (npm)
+        run: npm audit --omit=dev --audit-level=high
+
+  # End-to-end tests need Supabase Auth, the full ingested catalogue (raw CSVs are not committed) and seeded
+  # users, so they run locally / on demand: see docs/TESTING_GUIDE.md (`make e2e`).
+
+  containers:
+    name: Container build + scan
+    runs-on: ubuntu-latest
+    needs: [python-quality, web]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: api, context: ., dockerfile: services/api/Dockerfile }
+          - { name: web, context: web, dockerfile: web/Dockerfile }
+          - { name: mlflow, context: ., dockerfile: infra/docker/mlflow.Dockerfile }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build ${{ matrix.name }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          load: true
+          push: false
+          tags: retalix-${{ matrix.name }}:ci
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+            NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
+            NEXT_PUBLIC_SUPABASE_ANON_KEY=ci-placeholder-anon-key-not-a-secret
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      - name: Vulnerability scan (fixable HIGH/CRITICAL fail the build)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: retalix-${{ matrix.name }}:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table

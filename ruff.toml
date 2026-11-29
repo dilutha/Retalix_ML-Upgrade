@@ -2,7 +2,7 @@
 # prototype are intentionally not reformatted.
 line-length = 120
 target-version = "py310"
-extend-exclude = ["src", "deployment", "notebooks", "web", ".conda", ".venv"]
+extend-exclude = ["src", "tests/*.py", "deployment", "notebooks", "web", ".conda", ".venv"]
 
 [lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]

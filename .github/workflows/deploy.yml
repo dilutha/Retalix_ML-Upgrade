@@ -1,0 +1,154 @@
+# Deployment to AWS (ECR + ECS Fargate) with GitHub OIDC. No AWS access keys are stored in GitHub.
+#
+# Off by default: nothing runs until the repository variable DEPLOY_ENABLED is "true" AND the GitHub
+# environments below are configured (docs/DEPLOYMENT_GUIDE.md). The infrastructure itself is created with
+# Terraform (infra/terraform), never by this workflow.
+#
+#   push to main            -> staging
+#   manual dispatch          -> staging or production (protect "production" with required reviewers)
+#
+# Per-environment configuration (Settings -> Environments -> <env>):
+#   variables: AWS_DEPLOY_ROLE_ARN, AWS_REGION, APP_URL, NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY,
+#              SUPABASE_PROJECT_REF
+#   secrets:   SUPABASE_ACCESS_TOKEN, SUPABASE_DB_PASSWORD   (used only to apply database migrations)
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [staging, production]
+        default: staging
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.environment || 'staging' }}
+  cancel-in-progress: false
+
+env:
+  TARGET: ${{ inputs.environment || 'staging' }}
+
+jobs:
+  ci:
+    if: vars.DEPLOY_ENABLED == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  migrate:
+    name: Database migrations (Supabase)
+    needs: ci
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'staging' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.67.1 }
+      - name: Apply migrations
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          supabase link --project-ref "${{ vars.SUPABASE_PROJECT_REF }}"
+          supabase db push --include-all
+
+  build:
+    name: Build + push images
+    needs: ci
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'staging' }}
+    permissions:
+      contents: read
+      id-token: write   # OIDC token for AWS
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        run: echo "tag=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-buildx-action@v3
+      - name: api
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: services/api/Dockerfile
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/retalix-${{ env.TARGET }}-api:${{ steps.meta.outputs.tag }}
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=api
+      - name: mlflow
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/mlflow.Dockerfile
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/retalix-${{ env.TARGET }}-mlflow:${{ steps.meta.outputs.tag }}
+          cache-from: type=gha,scope=mlflow
+      - name: web (public Supabase values are compiled in per environment)
+        uses: docker/build-push-action@v6
+        with:
+          context: web
+          file: web/Dockerfile
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/retalix-${{ env.TARGET }}-web:${{ steps.meta.outputs.tag }}
+          build-args: |
+            NEXT_PUBLIC_SUPABASE_URL=${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+            NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          cache-from: type=gha,scope=web
+
+  deploy:
+    name: Deploy to ECS
+    needs: [migrate, build]
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.environment || 'staging' }}
+      url: ${{ vars.APP_URL }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CLUSTER: retalix-${{ inputs.environment || 'staging' }}
+      TAG: ${{ needs.build.outputs.tag }}
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Register new task definitions and roll out services
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          set -euo pipefail
+          # family -> image repository; "jobs" has no service (it is run on demand / by the scheduler)
+          for pair in mlflow:mlflow api:api jobs:api web:web; do
+            family="${CLUSTER}-${pair%%:*}"; repo="${pair##*:}"
+            image="${REGISTRY}/${CLUSTER}-${repo}:${TAG}"
+            aws ecs describe-task-definition --task-definition "$family" --query taskDefinition > td.json
+            jq --arg image "$image" '.containerDefinitions[0].image = $image
+              | del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities,
+                    .registeredAt, .registeredBy)' td.json > td-new.json
+            arn=$(aws ecs register-task-definition --cli-input-json file://td-new.json \
+                    --query taskDefinition.taskDefinitionArn --output text)
+            echo "$family -> $arn"
+            if [ "${pair%%:*}" != "jobs" ]; then
+              aws ecs update-service --cluster "$CLUSTER" --service "${pair%%:*}" --task-definition "$arn" >/dev/null
+            fi
+          done
+          aws ecs wait services-stable --cluster "$CLUSTER" --services mlflow api web
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 10 --retry-delay 10 --retry-all-errors "${{ vars.APP_URL }}/ready"
+          curl -fsS -o /dev/null --retry 5 --retry-delay 5 "${{ vars.APP_URL }}/login"

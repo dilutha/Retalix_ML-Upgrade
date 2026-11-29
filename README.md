@@ -1,4 +1,97 @@
-# Intelligent Product Discontinuation Prediction (Retalix)
+# Retalix Intelligence — Product Discontinuation Decision Support
+
+Retalix Intelligence helps range planners decide which catalogue products to discontinue at the next range refresh.
+It is a full-stack platform built around a validated machine-learning model (model 1.1.0, coursework for
+7DATA001W Machine Learning in Practice). The model, its features, calibration, risk bands, SHAP explanations and
+what-if scenarios come from the original Python package in `src/product_discontinuation`; the platform adds a
+database, a secured API, a web application, MLOps and deployment tooling around it without reimplementing the model.
+
+| Layer | Technology |
+|---|---|
+| Web | Next.js 15 (App Router), TypeScript, Tailwind, shadcn/ui, TanStack Query, React Hook Form + Zod, Recharts |
+| API | FastAPI, Pydantic v2, SQLAlchemy 2, psycopg 3 — ML inference in-process via `retalix_ml` |
+| Data | Supabase PostgreSQL (migrations, Row Level Security), Supabase Auth (JWT), Supabase Storage |
+| MLOps | MLflow 3.5.1 tracking + registry, promotion gates, monitoring with drift and labelled backtests |
+| DevOps | Docker, docker compose, GitHub Actions (CI + OIDC deploy), Terraform for AWS (ECR, ECS Fargate, ALB, RDS, S3, Secrets Manager, CloudWatch) |
+
+**Status:** runs locally end to end and is covered by automated tests (see below). The AWS infrastructure and the
+deploy workflow are written and validated but **not deployed**.
+
+## Pages
+
+| Page | Who | What |
+|---|---|---|
+| Executive Dashboard | all | Risk mix, probability distribution, edition trend, departments, suppliers, model health |
+| Catalogue Explorer | all | Search and filter every product-edition |
+| Product Risk Explorer | all | Current predictions, highest risk first |
+| Product Intelligence | all (what-if: analyst, planner, admin) | Sales vs forecast, prediction, SHAP factors, plain-English summary, server-side what-if |
+| Planner Review Centre | read: all · act: planner, admin | Review queue, assignment, decisions, overrides with mandatory reasons, history |
+| Model Intelligence | all (metrics: analyst, planner, admin) | Registered versions, verified metrics, CV folds, calibration, departments |
+| MLOps Monitoring | analyst, planner, admin | Live drift for unlabelled editions, labelled backtests, alerts |
+| Administration | admin | Users, roles, activation, audit trail |
+
+Edition 94 is the live, **unlabelled** edition: the platform shows its predictions and drift but never an accuracy.
+
+## Quick start (local)
+
+Requirements: Python 3.10 (`.venv`), Node 22+, Docker, Supabase CLI, and the raw CSVs in
+`data/raw/product_discontinuation/` for ingestion.
+
+```bash
+make install       # Python + web dependencies
+make supabase      # local Supabase + migrations (resets the local database)
+make data          # ingest → register model 1.1.0 → batch score editions 93/94 → monitoring
+make seed-users    # admin|planner|analyst|viewer@retalix.local, password RetalixDemo-<role>-2026 (local only)
+make up            # api :8000, web :3000, mlflow :5001 in Docker   (or: make api + make web)
+```
+
+Open http://localhost:3000 and sign in with a demo account.
+
+## Tests
+
+```bash
+make lint typecheck   # ruff, eslint, mypy, tsc
+make test             # original model tests, platform ML tests, API integration (throwaway Postgres), web unit
+make e2e              # Playwright against the running stack
+make tf-validate      # Terraform fmt + validate (no AWS access)
+```
+
+Last recorded results: original 122 passed · platform ML 52 passed · API integration 96 passed · web unit 23 passed ·
+E2E 13 passed (also against the containerised stack). Details in `docs/TESTING_GUIDE.md`.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| `docs/ARCHITECTURE.md` | Components, request flow, where ML runs, architecture decisions |
+| `docs/DATABASE_DESIGN.md` | Tables, ER diagram, integrity rules, RLS matrix |
+| `docs/API_DOCUMENTATION.md` | Conventions, roles, every endpoint |
+| `docs/SECURITY.md` | JWT verification, API roles + RLS, secrets, hardening, limitations |
+| `docs/MLOPS_ARCHITECTURE.md` | Tracking, pipeline, registry, serving, monitoring |
+| `docs/MODEL_LIFECYCLE.md` | Promotion gates, verified runs, promote/rollback |
+| `docs/LOCAL_DEVELOPMENT.md` | Setup, commands, environment variables, troubleshooting |
+| `docs/TESTING_GUIDE.md` | Suites, what they prove, recorded results |
+| `docs/DEPLOYMENT_GUIDE.md` | AWS architecture, manual setup, release flow, cost estimate |
+| `docs/MLOPS_LEARNING_GUIDE.md` | MLOps explained through this project |
+| `docs/ARCHITECTURE_AUDIT.md` | Pre-platform audit and metric verification |
+| `docs/IMPLEMENTATION_CHECKLIST.md`, `docs/COMPLETION_REPORT.md` | Status of every item and the final report |
+
+## Repository layout
+
+```
+src/product_discontinuation/   validated ML package (unchanged by the platform)
+deployment/app.py              original Streamlit prototype (kept)
+services/ml/retalix_ml/        inference service, MLflow tracking/registry, gates, monitoring, pipeline
+services/api/retalix_api/      FastAPI app and backend jobs
+supabase/                      migrations (schema, RLS, triggers, storage) and the test auth shim
+web/                           Next.js application with unit and E2E tests
+infra/                         MLflow image, Terraform for AWS
+.github/workflows/             CI and deployment
+```
+
+---
+
+# Original ML pipeline (Intelligent Product Discontinuation Prediction)
 
 Coursework project for 7DATA001W Machine Learning in Practice. The system predicts, for every product listed in a catalogue edition, whether it will be discontinued at the next range refresh (`DiscontinuedTF`).
 

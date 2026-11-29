@@ -70,6 +70,8 @@ def mlflow_registry(tmp_path, monkeypatch):
 
     mlflow.set_tracking_uri(uri)
     mlflow.set_registry_uri(uri)  # global state: must not point at a previous test's registry
+    # with a sqlite store MLflow defaults artifacts to ./mlruns in the CWD; keep them in the test's tmp dir
+    mlflow.create_experiment("registry-test", artifact_location=(tmp_path / "artifacts").as_uri())
     mlflow.set_experiment(experiment_name="registry-test")
     return tmp_path
 

@@ -14,3 +14,13 @@ deployment/logs/
 .mypy_cache/
 web/test-results/
 web/playwright-report/
+
+# MLflow default local store (tests and ad-hoc runs)
+mlruns/
+
+# Terraform
+infra/terraform/.terraform/
+infra/terraform/*.tfstate*
+infra/terraform/envs/*.tfvars
+infra/terraform/envs/*.backend.hcl
+!infra/terraform/envs/*.example
